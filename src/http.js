@@ -3,7 +3,7 @@ export function postForJson(url, body, headers, service) {
 }
 
 export async function fetchForJson(url, options, service, { allowNotFound = false } = {}) {
-    const response = await fetch(url, { ...options, redirect: "error" }).catch(() => {
+    const response = await fetch(url, { ...options, redirect: "manual" }).catch(() => {
         if (options.signal?.aborted) throw new Error(`${service} timed out. Try again shortly.`);
         throw new Error(`${service} could not be reached.`);
     });
