@@ -1,0 +1,17 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+dist/
+weekly-analytics-worker.js
+wrangler.full.generated.json
+*.log
+
+# Google downloads service account keys as project-named JSON files.
+*.json
+!/package.json
+!/package-lock.json
+*.pem
+*.key
+*.p12
+*.pfx

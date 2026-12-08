@@ -1,0 +1,18 @@
+{
+  "name": "telegram-analytics-worker",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "build": "esbuild src/worker.js --bundle --format=esm --platform=neutral --target=es2022 --banner:js=\"// Generated from src/ with npm run build. Edit the source modules.\" --outfile=weekly-analytics-worker.js",
+    "deploy": "wrangler deploy --config wrangler.jsonc",
+    "deploy:full": "node scripts/prepare-full-config.js && wrangler deploy --config wrangler.full.generated.json"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "wrangler": "4.171.1"
+  }
+}
