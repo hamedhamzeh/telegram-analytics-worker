@@ -31,8 +31,8 @@ const sample = {
   total_visitors: 2,
   new_users: 1,
   total_returning: 1,
-  new_visitors: [{ country: "France", engaged_ms: 42000, pages: [{ path: "/", engaged_ms: 42000 }] }],
-  returning_visitors: [{ country: "Canada", engaged_ms: 30000, pages: [] }],
+  new_visitors: [{ city: "Paris", country: "France", engaged_ms: 42000, pages: [{ path: "/", engaged_ms: 42000 }] }],
+  returning_visitors: [{ city: null, country: "Canada", engaged_ms: 30000, pages: [] }],
 };
 
 function command(text, settings = env, { id = 1234, secret = env.TELEGRAM_WEBHOOK_SECRET, type = "private" } = {}) {
@@ -56,11 +56,27 @@ function mockGoogle(t, route) {
 }
 
 function mockDailyTotals(url, options) {
-  assert.match(url, /properties\/12345:runReport$/);
-  const { dateRanges, metrics } = JSON.parse(options.body);
+  assert.match(url, /properties\/12345:batchRunReports$/);
+  const { requests } = JSON.parse(options.body);
+  const [{ dateRanges, metrics }, cities] = requests;
   assert.deepEqual(dateRanges, [{ startDate: date, endDate: date }]);
   assert.deepEqual(metrics.map(({ name }) => name), ["totalUsers", "newUsers"]);
-  return Response.json({ rows: [{ metricValues: [{ value: "7" }, { value: "2" }] }] });
+  return Response.json({ reports: [
+    { rows: [{ metricValues: [{ value: "7" }, { value: "2" }] }] },
+    mockCities(cities, dateRanges),
+  ] });
+}
+
+function mockCities(request, dateRanges) {
+  assert.deepEqual(request.dateRanges, dateRanges);
+  assert.deepEqual(request.dimensions, [{ name: "city" }, { name: "country" }]);
+  assert.deepEqual(request.metrics, [{ name: "totalUsers" }]);
+  assert.deepEqual(request.orderBys[0], { metric: { metricName: "totalUsers" }, desc: true });
+  assert.equal(request.limit, "5");
+  return { rows: [
+    { dimensionValues: [{ value: "Paris" }, { value: "France" }], metricValues: [{ value: "4" }] },
+    { dimensionValues: [{ value: "(not set)" }, { value: "Canada" }], metricValues: [{ value: "1" }] },
+  ] };
 }
 
 function mockExport(url, options, report = sample) {
@@ -73,6 +89,8 @@ function mockExport(url, options, report = sample) {
   assert.equal(location, "EU");
   assert.match(query, /is_active AND NOT is_new/);
   assert.match(query, /displayed\.engaged_ms > 30000/);
+  assert.match(query, /STRUCT\(city, country\)/);
+  assert.match(query, /origin\.city AS city, origin\.country AS country/g);
   return Response.json({ jobComplete: true, rows: [{ f: [{ v: JSON.stringify(report) }] }] });
 }
 
@@ -88,6 +106,7 @@ function mockPeriod(url, options, start, end) {
   return Response.json({ reports: [
     { rows: [{ metricValues: [{ value: "12" }, { value: "20" }, { value: "900" }] }] },
     { rows: [{ dimensionValues: [{ value: "France" }], metricValues: [{ value: "8" }] }] },
+    mockCities(requests[2], requests[0].dateRanges),
   ] });
 }
 
@@ -99,6 +118,8 @@ test("GA4-only daily commands work without a BigQuery project", async (t) => {
   for (const [text, settings] of [["/daily", env], [`/daily ${date}`, { ...env, ENABLE_BIGQUERY_DETAILS: "false" }]]) {
     const reply = await (await command(text, settings)).json();
     assert.match(reply.text, /Total visitors: 7\n.*New users: 2/s);
+    assert.match(reply.text, /Top 5 cities by visitors\n1\. Paris, France · 4/);
+    assert.doesNotMatch(reply.text, /\(not set\)|Canada/);
     assert.doesNotMatch(reply.text, /BigQuery|Individual rows/);
   }
 });
@@ -139,7 +160,7 @@ test("BigQuery details keep separate lists and attach long reports", async (t) =
     return Response.json({ ok: true });
   });
   const reply = await (await command("/daily", details)).json();
-  assert.match(reply.text, /New user 1.*France.*Page time.*Returning active user 1.*Canada/s);
+  assert.match(reply.text, /New user 1\n🌍 Origin: Paris, France\n.*Page time.*Returning active user 1\n🌍 Origin: Canada\n/s);
   report = { ...sample, new_visitors: [{ country: "France", engaged_ms: 70000,
     pages: Array.from({ length: 100 }, (_, i) => ({ path: `/example-page-${i}/${"x".repeat(55)}`, engaged_ms: 700 })) }] };
   assert.equal((await command("/daily", details)).status, 204);
@@ -156,10 +177,11 @@ test("period commands use completed days and Wednesday delivers the same weekly 
   });
   const weekly = (await (await command("/weekly")).json()).text;
   assert.match(weekly, /New visitors: 12.*Active visitors: 20.*Total engagement time: 15m 00s.*Average engagement per active visitor: 0m 45s.*France · 8/s);
+  assert.match(weekly, /Top 5 cities by visitors\n1\. Paris, France · 4/);
   await worker.scheduled({ cron: "30 17 * * WED", scheduledTime: now }, env);
   assert.equal(delivered, weekly);
   start = "2026-02-09";
-  assert.match((await (await command("/monthly")).json()).text, /2026-02-09 to 2026-03-10/);
+  assert.match((await (await command("/monthly")).json()).text, /2026-02-09 to 2026-03-10.*Top 5 cities by visitors/s);
 });
 
 test("four-hour checks preserve the migration state and send a date once", async (t) => {

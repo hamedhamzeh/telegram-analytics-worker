@@ -84,22 +84,23 @@ function base64Url(bytes) {
 }
 
 export async function fetchPeriodAnalytics(env, startDate, endDate) {
-    const { propertyId, headers } = await createAnalyticsClient(env);
+    const client = await createAnalyticsClient(env);
     const dateRanges = [{ startDate, endDate }];
-    const requests = [
+    const [totals, countries, cities] = await fetchAnalyticsReports(client, [
         { dateRanges, metrics: [{ name: "newUsers" }, { name: "activeUsers" }, { name: "userEngagementDuration" }] },
-        {
-            dateRanges,
-            dimensions: [{ name: "country" }],
-            metrics: [{ name: "totalUsers" }],
-            dimensionFilter: { notExpression: { filter: { fieldName: "country", emptyFilter: {} } } },
-            orderBys: [
-                { metric: { metricName: "totalUsers" }, desc: true },
-                { dimension: { dimensionName: "country" } }
-            ],
-            limit: "5"
-        }
-    ];
+        geographyRanking(dateRanges, ["country"]),
+        geographyRanking(dateRanges, ["city", "country"])
+    ]);
+    return {
+        newUsers: reportMetric(totals, 0),
+        activeUsers: reportMetric(totals, 1),
+        engagementSeconds: reportMetric(totals, 2),
+        countries: geographyRows(countries),
+        cities: geographyRows(cities)
+    };
+}
+
+async function fetchAnalyticsReports({ propertyId, headers }, requests) {
     const data = await postForJson(
         `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:batchRunReports`,
         JSON.stringify({ requests }),
@@ -107,19 +108,45 @@ export async function fetchPeriodAnalytics(env, startDate, endDate) {
         "GA4 reporting"
     );
     if (data?.reports?.length !== requests.length) throw new Error("GA4 returned an incomplete report.");
+    return data.reports;
+}
 
-    const [totals, countries] = data.reports;
+function geographyRanking(dateRanges, dimensions) {
+    const [fieldName] = dimensions;
     return {
-        newUsers: reportMetric(totals, 0),
-        activeUsers: reportMetric(totals, 1),
-        engagementSeconds: reportMetric(totals, 2),
-        countries: (countries.rows ?? [])
-            .map((row) => ({
-                name: row.dimensionValues?.[0]?.value,
-                visitors: row.metricValues?.[0]?.value
-            }))
-            .filter(({ name, visitors }) => name && name !== "(not set)" && Number(visitors) > 0)
+        dateRanges,
+        dimensions: dimensions.map((name) => ({ name })),
+        metrics: [{ name: "totalUsers" }],
+        dimensionFilter: {
+            notExpression: {
+                orGroup: {
+                    expressions: [
+                        { filter: { fieldName, emptyFilter: {} } },
+                        { filter: { fieldName, stringFilter: { matchType: "EXACT", value: "(other)" } } }
+                    ]
+                }
+            }
+        },
+        orderBys: [
+            { metric: { metricName: "totalUsers" }, desc: true },
+            ...dimensions.map((dimensionName) => ({ dimension: { dimensionName } }))
+        ],
+        limit: "5"
     };
+}
+
+function geographyRows(report) {
+    return (report.rows ?? [])
+        .map((row) => ({
+            name: locationName(row.dimensionValues?.[0]?.value),
+            country: locationName(row.dimensionValues?.[1]?.value),
+            visitors: row.metricValues?.[0]?.value
+        }))
+        .filter(({ name, visitors }) => name && Number(visitors) > 0);
+}
+
+function locationName(value) {
+    return value && value !== "(not set)" && value !== "(other)" ? value : null;
 }
 
 export async function createAnalyticsClient(env) {
@@ -128,17 +155,13 @@ export async function createAnalyticsClient(env) {
     return { propertyId, headers: { Authorization: `Bearer ${accessToken}` } };
 }
 
-export async function fetchDailyTotals({ propertyId, headers }, date) {
-    const report = await postForJson(
-        `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`,
-        JSON.stringify({
-            dateRanges: [{ startDate: date, endDate: date }],
-            metrics: [{ name: "totalUsers" }, { name: "newUsers" }]
-        }),
-        { ...headers, "Content-Type": "application/json" },
-        "GA4 daily summary"
-    );
-    return { totalVisitors: reportMetric(report, 0), newUsers: reportMetric(report, 1) };
+export async function fetchDailyTotals(client, date) {
+    const dateRanges = [{ startDate: date, endDate: date }];
+    const [totals, cities] = await fetchAnalyticsReports(client, [
+        { dateRanges, metrics: [{ name: "totalUsers" }, { name: "newUsers" }] },
+        geographyRanking(dateRanges, ["city", "country"])
+    ]);
+    return { totalVisitors: reportMetric(totals, 0), newUsers: reportMetric(totals, 1), cities: geographyRows(cities) };
 }
 
 function reportMetric(report, index) {
@@ -188,6 +211,7 @@ export async function queryVisitors({ projectUrl, headers }, { name: tableName, 
         event_name,
         event_timestamp,
         NULLIF(NULLIF(geo.country, '(not set)'), '') AS country,
+        NULLIF(NULLIF(geo.city, '(not set)'), '') AS city,
         COALESCE((SELECT SUM(param.value.int_value) FROM UNNEST(event_params) AS param
           WHERE param.key = 'engagement_time_msec'), 0) AS engaged_ms,
         -- An interval carried by a page_view can belong to the previous page.
@@ -201,9 +225,9 @@ export async function queryVisitors({ projectUrl, headers }, { name: tableName, 
         user_pseudo_id,
         LOGICAL_OR(COALESCE(is_active_user, FALSE)) AS is_active,
         LOGICAL_OR(COALESCE(event_name = 'first_visit', FALSE)) AS is_new,
-        ARRAY_AGG(country IGNORE NULLS
-          ORDER BY IF(event_name = 'first_visit', 0, 1), event_timestamp, country LIMIT 1
-        )[SAFE_OFFSET(0)] AS country,
+        ARRAY_AGG(IF(city IS NULL AND country IS NULL, NULL, STRUCT(city, country)) IGNORE NULLS
+          ORDER BY IF(event_name = 'first_visit', 0, 1), event_timestamp, country, city LIMIT 1
+        )[SAFE_OFFSET(0)] AS origin,
         SUM(engaged_ms) AS engaged_ms
       FROM events
       GROUP BY user_pseudo_id
@@ -232,9 +256,9 @@ export async function queryVisitors({ projectUrl, headers }, { name: tableName, 
       (SELECT COUNT(*) FROM visitors) AS total_visitors,
       (SELECT COUNTIF(is_new) FROM visitors) AS new_users,
       (SELECT COUNTIF(is_active AND NOT is_new) FROM visitors) AS total_returning,
-      ARRAY(SELECT AS STRUCT country, engaged_ms, pages FROM report_rows WHERE is_new
+      ARRAY(SELECT AS STRUCT origin.city AS city, origin.country AS country, engaged_ms, pages FROM report_rows WHERE is_new
         ORDER BY engaged_ms DESC, user_pseudo_id) AS new_visitors,
-      ARRAY(SELECT AS STRUCT country, engaged_ms, pages FROM report_rows WHERE is_active AND NOT is_new
+      ARRAY(SELECT AS STRUCT origin.city AS city, origin.country AS country, engaged_ms, pages FROM report_rows WHERE is_active AND NOT is_new
         ORDER BY engaged_ms DESC, user_pseudo_id) AS returning_visitors
     )) AS report`;
     const signal = AbortSignal.timeout(9000);

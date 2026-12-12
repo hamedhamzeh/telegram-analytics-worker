@@ -49,7 +49,7 @@ export function getRecentReport(env, period, today) {
 export async function getPeriodReport(env, title, firstDay, lastDay) {
     const start = dateLabel(firstDay);
     const end = dateLabel(lastDay);
-    const { newUsers, activeUsers, engagementSeconds, countries } = await fetchPeriodAnalytics(env, start, end);
+    const { newUsers, activeUsers, engagementSeconds, countries, cities } = await fetchPeriodAnalytics(env, start, end);
     const average =
         engagementSeconds !== null && Number(activeUsers) > 0 ? Number(engagementSeconds) / Number(activeUsers) : null;
     return [
@@ -61,10 +61,9 @@ export async function getPeriodReport(env, title, firstDay, lastDay) {
         `⏱️ Total engagement time: ${formatDuration(engagementSeconds)}`,
         `📈 Average engagement per active visitor: ${formatDuration(average)}`,
         "",
-        "🌍 Top 5 countries by visitors",
-        ...(countries.length
-            ? countries.map(({ name, visitors }, index) => `${index + 1}. ${name} · ${visitors}`)
-            : ["No country data reported."]),
+        formatGeographyRanking("🌍 Top 5 countries by visitors", countries),
+        "",
+        formatGeographyRanking("🏙️ Top 5 cities by visitors", cities),
         "",
         "Recent GA4 data may still change."
     ].join("\n");
@@ -81,11 +80,13 @@ export async function getDailyReport(env, day) {
         if (table) return getExportedDailyReport(client, date, table);
     }
 
-    const { totalVisitors, newUsers } = await fetchDailyTotals(client, date);
+    const { totalVisitors, newUsers, cities } = await fetchDailyTotals(client, date);
     return [
         `📊 Daily GA4 summary · ${date}`,
         `👥 Total visitors: ${totalVisitors ?? "Unavailable"}`,
         `🆕 New users: ${newUsers ?? "Unavailable"}`,
+        "",
+        formatGeographyRanking("🏙️ Top 5 cities by visitors", cities),
         ...(withDetails
             ? ["", "Individual rows are unavailable because the BigQuery daily export was not found for this date."]
             : [])
@@ -120,10 +121,10 @@ export async function getExportedDailyReport(client, date, table) {
 
 function formatVisitorList(heading, label, visitors, total) {
     if (!visitors.length) return `${heading}\nNone recorded.`;
-    const rows = visitors.map(({ country, engaged_ms, pages }, index) => {
+    const rows = visitors.map(({ city, country, engaged_ms, pages }, index) => {
         const lines = [
             `${label} ${index + 1}`,
-            `🌍 Origin: ${country ?? "Unknown"}`,
+            `🌍 Origin: ${formatLocation(city, country)}`,
             `⏱️ Time spent: ${formatDuration(engaged_ms / 1000)}`
         ];
         if (engaged_ms > PAGE_BREAKDOWN_THRESHOLD_MS) {
@@ -141,6 +142,17 @@ function formatVisitorList(heading, label, visitors, total) {
         return lines.join("\n");
     });
     return [`${heading} · ${visitors.length} of ${total}`, ...rows].join("\n\n");
+}
+
+function formatGeographyRanking(heading, places) {
+    const rows = places.map(({ name, country, visitors }, index) =>
+        `${index + 1}. ${formatLocation(name, country)} · ${visitors}`
+    );
+    return [heading, ...(rows.length ? rows : ["No location data reported."])].join("\n");
+}
+
+function formatLocation(city, country) {
+    return [city, country].filter(Boolean).join(", ") || "Unknown";
 }
 
 function formatDuration(value) {

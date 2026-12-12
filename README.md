@@ -8,6 +8,9 @@ A daily summary with fictional numbers looks like this:
 📊 Daily GA4 summary · 2026-03-10
 👥 Total visitors: 42
 🆕 New users: 16
+
+🏙️ Top 5 cities by visitors
+1. Toronto, Canada · 12
 ```
 
 ## First reply
@@ -121,12 +124,12 @@ After `ok` shows `True`, send `/help` to verify the private chat and webhook, th
 
 ## Commands and metrics
 
-- `/daily` gives total visitors and new users for yesterday. `/daily YYYY-MM-DD` selects a day in the property’s reporting time zone.
+- `/daily` gives total visitors, new users, and top cities for yesterday. `/daily YYYY-MM-DD` selects a day in the property’s reporting time zone.
 - `/weekly` covers the last seven completed days. The Wednesday digest runs the same report.
 - `/monthly` covers the last 30 completed days and runs on request.
 - `/help` lists the commands.
 
-Total visitors is GA4’s count of distinct users in the selected period. New visitors started using your site in that period. Active visitors meet GA4’s active-user criteria and can include new visitors. Weekly and monthly reports show total engagement time and average engagement time per active visitor. Engagement measures time with the site in focus. The top five countries are ranked by GA4’s distinct visitor count for each country. GA4 can take 24–48 hours to process data, so yesterday’s figures may change. [GA4 metrics](https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema) · [Data freshness](https://support.google.com/analytics/answer/11198161)
+Total visitors is GA4’s count of distinct users in the selected period. New visitors started using your site in that period. Active visitors meet GA4’s active-user criteria and can include new visitors. Weekly and monthly reports show total engagement time and average engagement time per active visitor. Engagement measures time with the site in focus. Summary location rankings use distinct visitor counts. Weekly and monthly reports include separate rankings for countries and cities. GA4 can take 24–48 hours to process data, so yesterday’s figures may change. [GA4 metrics](https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema) · [Data freshness](https://support.google.com/analytics/answer/11198161)
 
 ## Optional visitor details and daily delivery
 
